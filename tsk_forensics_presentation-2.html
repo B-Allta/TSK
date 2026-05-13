@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sleuth Kit Forensic Investigation — IT 322 · Bryan Treanton</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{background:#0a0c0f;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;font-family:'Courier New',Courier,monospace;}
+.wrap{width:100%;max-width:800px;}
+.chrome{background:#21262d;padding:10px 16px;display:flex;align-items:center;gap:8px;border-radius:12px 12px 0 0;border-bottom:1px solid #30363d;}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block;flex-shrink:0;}
+#tracker{background:#161b22;padding:10px 20px;border-bottom:1px solid #30363d;display:none;overflow-x:auto;}
+.tracker-inner{display:flex;align-items:center;gap:0;}
+.slide{background:#0d1117;padding:28px 32px;min-height:430px;}
+.nav{background:#161b22;padding:10px 20px;display:flex;align-items:center;gap:10px;border-radius:0 0 12px 12px;border-top:1px solid #30363d;}
+.prog{flex:1;display:flex;gap:3px;}
+.prog-bar{height:3px;flex:1;border-radius:2px;transition:background 0.2s;}
+button{font-family:'Courier New',Courier,monospace;font-size:12px;padding:5px 14px;border-radius:6px;cursor:pointer;}
+#btn-prev{background:transparent;border:1px solid #30363d;color:#8b949e;}
+#btn-next{background:#238636;border:none;color:#fff;}
+#btn-prev:hover{border-color:#58a6ff;color:#58a6ff;}
+#btn-next:hover{opacity:0.85;}
+pre{font-family:'Courier New',Courier,monospace;white-space:pre;}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
+.blink{animation:blink 1s step-end infinite;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="chrome">
+    <span class="dot" style="background:#ff5f57;"></span>
+    <span class="dot" style="background:#ffbd2e;"></span>
+    <span class="dot" style="background:#28c840;"></span>
+    <span style="font-size:12px;color:#8b949e;margin-left:auto;" id="lbl">slide 1 of 10</span>
+  </div>
+  <div id="tracker"><div class="tracker-inner" id="tracker-inner"></div></div>
+  <div class="slide" id="sc"></div>
+  <div class="nav">
+    <button id="btn-prev" onclick="go(-1)">&#9664; prev</button>
+    <div class="prog" id="pg"></div>
+    <button id="btn-next" onclick="go(1)">next &#9654;</button>
+  </div>
+</div>
+
+<script>
+const G='#3fb950',B='#58a6ff',A='#d29922',R='#f85149',DIM='#8b949e',LT='#e6edf3',MID='#c9d1d9',CARD='#161b22',DARK='#0d1117',BRD='#30363d';
+const PHASES=['Setup','Evidence','Partition','Filesystem','Files','Orphans','Recovery','Summary'];
+
+const hdr=(badge,title,c)=>`<div style="border-left:3px solid ${c};padding-left:14px;margin-bottom:18px;"><div style="font-size:11px;color:${c};letter-spacing:1.5px;margin-bottom:3px;">${badge}</div><div style="font-size:20px;color:${LT};font-weight:700;">${title}</div></div>`;
+const prompt=(txt)=>`<div style="background:${CARD};border:1px solid ${BRD};border-radius:6px;padding:11px 14px;font-size:12px;color:${MID};margin-bottom:9px;word-break:break-all;"><span style="color:${G};">PS&gt;</span> ${txt}</div>`;
+const blk=(html)=>`<div style="background:${DARK};border:1px solid ${BRD};border-radius:6px;padding:13px 15px;font-size:11px;line-height:1.85;overflow-x:auto;margin-bottom:10px;">${html}</div>`;
+const kv=(l,v,c)=>`<div style="background:${CARD};border:1px solid ${BRD};border-radius:6px;padding:9px 13px;display:flex;justify-content:space-between;align-items:center;"><span style="font-size:11px;color:${DIM};">${l}</span><span style="font-size:12px;font-weight:700;color:${c};">${v}</span></div>`;
+
+const slides=[
+{phase:-1,r:()=>`<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:370px;text-align:center;gap:10px;">
+<div style="font-size:11px;color:${G};letter-spacing:2.5px;margin-bottom:4px;">IT 322 &middot; DIGITAL FORENSICS</div>
+<div style="color:#30363d;font-size:11px;">&#x250C;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2510;</div>
+<div style="font-size:28px;font-weight:700;color:${LT};line-height:1.25;">SLEUTH KIT<br><span style="color:${G};">FORENSIC INVESTIGATION</span></div>
+<div style="color:#30363d;font-size:11px;">&#x2514;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2500;&#x2518;</div>
+<div style="display:flex;flex-direction:column;gap:5px;margin-top:14px;">
+<div style="font-size:13px;color:${DIM};"><span style="color:${B};">student :</span> Bryan Treanton</div>
+<div style="font-size:13px;color:${DIM};"><span style="color:${B};">evidence :</span> Metasploitable.vmdk (~1.9 GB)</div>
+<div style="font-size:13px;color:${DIM};"><span style="color:${B};">tool :</span> The Sleuth Kit 4.12.1 (Windows)</div>
+<div style="font-size:13px;color:${DIM};"><span style="color:${B};">filesystem :</span> Ext3 &middot; Linux &middot; partition offset 63</div>
+</div>
+<div style="margin-top:22px;font-size:11px;color:#484f58;" class="blink">&#x258A; press next or use arrow keys to begin</div>
+</div>`},
+
+{phase:-1,r:()=>`${hdr('overview','What this investigation covers',G)}
+<div style="background:${CARD};border:1px solid ${BRD};border-radius:6px;padding:15px;color:${MID};font-size:13px;line-height:1.8;margin-bottom:16px;">
+Use Sleuth Kit CLI tools to examine a virtual disk image end-to-end &mdash; from partition discovery through filesystem analysis, file enumeration, orphan artifact recovery, and a file content recovery attempt.
+</div>
+<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:7px;">
+${[['1 &ndash; 6','Environment setup &mdash; download, extract, verify toolkit'],['7','Evidence &mdash; locate and validate the disk image'],['8','mmls &mdash; map partition table, identify offsets'],['9','fsstat &mdash; identify filesystem type and metadata'],['10 &ndash; 11','fls &mdash; enumerate files, detect orphaned inodes'],['12','istat &mdash; inspect deleted inode metadata'],['13','icat &mdash; attempt file content recovery']].map(([s,d])=>`<div style="background:${CARD};border:1px solid ${BRD};border-radius:6px;padding:9px 13px;display:flex;gap:10px;align-items:flex-start;"><span style="color:${G};font-size:11px;min-width:38px;flex-shrink:0;margin-top:1px;">step ${s}</span><span style="color:${DIM};font-size:12px;line-height:1.5;">${d}</span></div>`).join('')}
+</div>`},
+
+{phase:0,r:()=>`${hdr('steps 1 &ndash; 6 &middot; setup','Toolkit installation and verification',B)}
+<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:7px;margin-bottom:12px;">
+${[['step 1','Create working directories'],['step 2','Download Sleuth Kit 4.12.1 zip'],['step 3','Extract archive'],['step 4','Verify extracted folder'],['step 5','Enter bin directory'],['step 6','Confirm executables present']].map(([s,d])=>`<div style="background:${CARD};border:1px solid #238636;border-radius:6px;padding:8px 12px;display:flex;gap:8px;align-items:flex-start;"><span style="color:${G};font-size:11px;flex-shrink:0;">${s}</span><span style="color:${DIM};font-size:12px;line-height:1.5;">${d}</span></div>`).join('')}
+</div>
+${prompt('mkdir E:\\Tools; mkdir E:\\Evidence; mkdir E:\\Cases')}
+${prompt('Invoke-WebRequest -Uri "https://github.com/sleuthkit/sleuthkit/releases/download/sleuthkit-4.12.1/sleuthkit-4.12.1-win32.zip" -OutFile "E:\\Tools\\sleuthkit.zip"')}
+${prompt('Expand-Archive -Path "E:\\Tools\\sleuthkit.zip" -DestinationPath "E:\\Tools\\sleuthkit"')}
+<div style="background:${DARK};border:1px solid ${BRD};border-left:2px solid #238636;border-radius:0 6px 6px 0;padding:10px 14px;font-size:12px;color:${DIM};">
+<span style="color:${G};">&#10003;</span> mmls.exe &nbsp;<span style="color:${G};">&#10003;</span> fsstat.exe &nbsp;<span style="color:${G};">&#10003;</span> fls.exe &nbsp;<span style="color:${G};">&#10003;</span> istat.exe &nbsp;<span style="color:${G};">&#10003;</span> icat.exe &nbsp;<span style="color:${G};">&#10003;</span> tsk_recover.exe
+</div>`},
+
+{phase:1,r:()=>`${hdr('step 7 &middot; evidence','Locate and validate the disk image',A)}
+${prompt('Test-Path "C:\\Users\\Administrator\\Desktop\\Metasploitable.vmdk"')}
+<div style="background:${CARD};border:1px solid ${BRD};border-radius:6px;padding:10px 14px;font-size:12px;color:${G};margin-bottom:9px;">True &mdash; file exists</div>
+${prompt('Get-Item "C:\\Users\\Administrator\\Desktop\\Metasploitable.vmdk"')}
+${blk(`<pre style="color:${MID};">Mode          LastWriteTime         Length  Name\n----          -------------         ------  ----\n-a----  5/1/2026  1:27 PM   1925644288  <span style="color:#f0883e;font-weight:bold;">Metasploitable.vmdk</span></pre>`)}
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;">
+${[['file size','~1.9 GB','#f0883e'],['format','.vmdk',B],['accessible','confirmed',G]].map(([l,v,c])=>kv(l,v,c)).join('')}
+</div>
+<div style="font-size:12px;color:${DIM};">This VMDK contains a Linux system &mdash; a valid forensic image for Sleuth Kit analysis.</div>`},
+
+{phase:2,r:()=>`${hdr('step 8 &middot; partition &middot; mmls','Map the partition table',G)}
+${prompt('.\\mmls.exe "C:\\Users\\Administrator\\Desktop\\Metasploitable.vmdk"')}
+${blk(`<pre style="color:${DIM};">DOS Partition Table  &middot;  units: 512-byte sectors\n\n  Slot      Start        End          Length       Description\n  000  Meta 0000000000   0000000000   0000000001   Primary Table (#0)\n  001  ---  0000000000   0000000062   0000000063   Unallocated\n<span style="color:${G};font-weight:bold;">  002  000  0000000063   0000481949   0000481887   Linux (0x83)       &lt;-- analysis target</span>\n  003  Meta 0000481950   0016771859   0016289910   DOS Extended (0x05)\n  004  Meta 0000481950   0000481950   0000000001   Extended Table (#1)\n  005  ---  0000481950   0000482012   0000000063   Unallocated\n<span style="color:${B};">  006  001  0000482013   0016771859   0016289847   Linux LVM (0x8e)</span>\n  007  ---  0016771860   0016777215   0000005356   Unallocated</pre>`)}
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;">
+${[['Linux partition','slot 002',G],['start sector (offset)','63',G],['LVM partition','offset 482013',B]].map(([l,v,c])=>kv(l,v,c)).join('')}
+</div>
+<div style="font-size:12px;color:${DIM};">Offset <span style="color:${G};">63</span> is passed to all subsequent tools via the <span style="color:${MID};font-style:italic;">-o</span> flag to target the correct partition.</div>`},
+
+{phase:3,r:()=>`${hdr('step 9 &middot; filesystem &middot; fsstat','Identify and profile the filesystem',B)}
+${prompt('.\\fsstat.exe -o 63 "C:\\Users\\Administrator\\Desktop\\Metasploitable.vmdk"')}
+<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:7px;margin-bottom:10px;">
+${[['filesystem type','Ext3',G],['source OS','Linux',G],['block size','1024 bytes',B],['inode range','1 &ndash; 60241',B],['block range','0 &ndash; 240939',DIM],['root directory inode','2',A]].map(([l,v,c])=>kv(l,v,c)).join('')}
+</div>
+<div style="background:${CARD};border:1px solid ${BRD};border-radius:6px;padding:10px 14px;font-size:12px;color:${DIM};margin-bottom:10px;">
+<span style="color:${A};">last written</span>&nbsp; 2012-05-20 12:56:57 &nbsp;&middot;&nbsp;
+<span style="color:${A};">last mounted</span>&nbsp; 2012-05-20 12:46:48 &nbsp;&middot;&nbsp;
+<span style="color:${G};">unmounted properly</span>
+</div>
+<div style="font-size:12px;color:${DIM};">fsstat confirms a healthy Ext3 partition. The inode and block ranges define the scope of all subsequent file enumeration.</div>`},
+
+{phase:4,r:()=>`${hdr('steps 10 &ndash; 11 &middot; files &middot; fls','Enumerate files and detect orphans','#f0883e')}
+<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:10px;">
+<div style="background:${CARD};border:1px solid ${BRD};border-radius:6px;padding:9px 13px;"><div style="font-size:11px;color:${DIM};margin-bottom:3px;">step 10 &mdash; basic listing</div><div style="font-size:12px;color:${MID};">fls lists top-level entries: boot files, GRUB dir, kernel images, orphan container</div></div>
+<div style="background:${CARD};border:1px solid ${BRD};border-radius:6px;padding:9px 13px;"><div style="font-size:11px;color:${DIM};margin-bottom:3px;">step 11 &mdash; recursive (-r flag)</div><div style="font-size:12px;color:${MID};">Descends into subdirs, surfaces deleted entries and three unlinked orphan inodes</div></div>
+</div>
+${prompt('.\\fls.exe -r -o 63 "C:\\Users\\Administrator\\Desktop\\Metasploitable.vmdk"')}
+${blk(`<pre style="color:${DIM};">d/d 56225:    lost+found\n<span style="color:${R};">d/r * 50201:  boot              &lt;-- reallocated inode (*)</span>\nr/r 50202:    abi-2.6.24-16-server\nr/r 50203:    config-2.6.24-16-server\nd/d 50204:    grub/\n  + r/r 50205: menu.lst\n  + r/r 50215: stage1\n  + r/r 50213: stage2\n  + <span style="color:${R};">r/r * 50222:  menu.lst~         &lt;-- deleted (*)</span>\nr/r 50221:    vmlinuz-2.6.24-16-server\nV/V 60241:    <span style="color:${A};">$OrphanFiles</span>\n  + <span style="color:${A};">-/r * 50211:  OrphanFile-50211  &lt;-- investigate next</span>\n  + <span style="color:${A};">-/r * 50217:  OrphanFile-50217</span>\n  + <span style="color:${A};">-/r * 50218:  OrphanFile-50218</span></pre>`)}
+<div style="display:flex;gap:8px;font-size:12px;flex-wrap:wrap;">
+<div style="background:${CARD};border:1px solid ${A};border-radius:6px;padding:7px 12px;color:${A};">3 orphaned inodes &mdash; no parent directory</div>
+<div style="background:${CARD};border:1px solid ${R};border-radius:6px;padding:7px 12px;color:${R};">2 entries flagged deleted / reallocated (*)</div>
+</div>`},
+
+{phase:5,r:()=>`${hdr('step 12 &middot; orphans &middot; istat','Inspect metadata of deleted inode 50211',A)}
+${prompt('.\\istat.exe -o 63 "C:\\Users\\Administrator\\Desktop\\Metasploitable.vmdk" 50211')}
+<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:7px;margin-bottom:10px;">
+${[['inode number','50211',A],['allocation status','not allocated',R],['owner (uid / gid)','0 / 0  (root)',B],['file size','0 bytes',DIM],['num of links','0',DIM],['direct blocks','none',DIM]].map(([l,v,c])=>kv(l,v,c)).join('')}
+</div>
+${blk(`<pre style="color:${DIM};">Inode Times:\n  Accessed:       <span style="color:${A};">2010-04-28 13:54:28</span>\n  File Modified:  <span style="color:${A};">2010-04-28 13:58:28</span>\n  Inode Modified: <span style="color:${A};">2010-04-28 13:58:28</span>\n  Deleted:        <span style="color:${R};">2010-04-28 13:58:28</span></pre>`)}
+<div style="font-size:12px;color:${DIM};line-height:1.7;">Even though the inode is deallocated and holds no content, its full timestamp record and ownership are still readable. This is the forensic value of istat &mdash; metadata outlives deletion.</div>`},
+
+{phase:6,r:()=>`${hdr('step 13 &middot; recovery &middot; icat','Attempt to extract file content from inode 50211',R)}
+${prompt('.\\icat.exe -o 63 "C:\\Users\\Administrator\\Desktop\\Metasploitable.vmdk" 50211')}
+<div style="background:${DARK};border:1px solid ${BRD};border-left:2px solid ${R};border-radius:0 6px 6px 0;padding:22px;display:flex;align-items:center;justify-content:center;margin-bottom:10px;">
+<span style="font-size:13px;color:#484f58;font-style:italic;">[ no output &mdash; icat returned nothing ]</span>
+</div>
+<div style="background:#1a1208;border:1px solid ${A};border-radius:6px;padding:13px 15px;font-size:12px;color:${A};line-height:1.85;margin-bottom:10px;">
+<div style="color:${LT};font-weight:700;margin-bottom:5px;">Expected result &mdash; here is why</div>
+istat (step 12) already told us the inode had <span style="color:${R};">size: 0 bytes</span> and zero direct blocks. icat extracts data blocks &mdash; and there were none. The orphaned inode was a structural record with no content behind it. Null output is the correct forensic outcome.
+</div>
+<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:7px;">
+${[['metadata (istat)','recoverable',G],['file content (icat)','not recoverable',R]].map(([l,v,c])=>kv(l,v,c)).join('')}
+</div>`},
+
+{phase:7,r:()=>`${hdr('conclusion','Investigation complete',G)}
+<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:7px;margin-bottom:14px;">
+${[['step 8  mmls','Partition table mapped &mdash; Linux partition at offset 63'],['step 9  fsstat','Ext3 filesystem identified, inode and block ranges confirmed'],['step 10  fls','Top-level file listing &mdash; boot, grub, kernel, orphan container'],['step 11  fls -r','Recursive traversal &mdash; 3 orphaned inodes, 2 deleted entries'],['step 12  istat','Inode 50211 metadata recovered despite deallocation'],['step 13  icat','Content recovery attempted &mdash; null result, correctly explained']].map(([cmd,desc])=>`<div style="background:${CARD};border:1px solid #238636;border-radius:6px;padding:9px 13px;display:flex;gap:8px;align-items:flex-start;"><span style="color:${G};font-size:11px;min-width:72px;line-height:1.6;flex-shrink:0;">${cmd}</span><span style="color:${DIM};font-size:12px;line-height:1.55;">${desc}</span></div>`).join('')}
+</div>
+<div style="background:${DARK};border:1px solid ${BRD};border-radius:6px;padding:13px 15px;font-size:12px;color:${DIM};line-height:1.8;margin-bottom:10px;">
+Core finding: <span style="color:${LT};">filesystem metadata outlives file deletion.</span> A fully deallocated, zero-byte inode still yields timestamps, permissions, and ownership &mdash; demonstrating that forensic artifacts persist beyond the life of the file itself.
+</div>
+<div style="font-size:11px;color:#484f58;text-align:center;" class="blink">&#x258A; IT 322 &middot; Bryan Treanton &middot; Sleuth Kit 4.12.1</div>`}
+];
+
+let i=0;
+
+function renderTracker(phase){
+  const t=document.getElementById('tracker');
+  if(phase===-1){t.style.display='none';return;}
+  t.style.display='block';
+  document.getElementById('tracker-inner').innerHTML=PHASES.map((p,x)=>{
+    const active=x===phase,done=x<phase;
+    const col=active?'#3fb950':done?'#27500a':'#30363d';
+    const tcol=active?'#3fb950':done?'#3fb950':'#484f58';
+    const bg=active?'#0d1f0d':done?'#111a11':'transparent';
+    return `<div style="display:flex;align-items:center;gap:0;flex-shrink:0;"><span style="font-size:11px;padding:3px 8px;border-radius:4px;border:1px solid ${col};color:${tcol};background:${bg};white-space:nowrap;">${active?'&#9658; ':done?'&#10003; ':''}${p}</span>${x<PHASES.length-1?'<span style="color:#30363d;font-size:11px;padding:0 3px;">&#x2500;</span>':''}</div>`;
+  }).join('');
+}
+
+function render(){
+  const s=slides[i];
+  document.getElementById('sc').innerHTML=s.r();
+  document.getElementById('lbl').textContent='slide '+(i+1)+' of '+slides.length;
+  renderTracker(s.phase);
+  document.getElementById('pg').innerHTML=slides.map((_,x)=>'<div class="prog-bar" style="background:'+(x===i?'#3fb950':x<i?'#238636':'#30363d')+';"></div>').join('');
+  document.getElementById('btn-prev').style.opacity=i===0?'0.3':'1';
+  const n=document.getElementById('btn-next');
+  n.textContent=i===slides.length-1?'done \u2713':'next \u25ba';
+  n.style.background=i===slides.length-1?'#388bfd':'#238636';
+}
+function go(d){const nx=i+d;if(nx>=0&&nx<slides.length){i=nx;render();}}
+document.addEventListener('keydown',function(e){
+  if(e.key==='ArrowRight'||e.key==='ArrowDown')go(1);
+  if(e.key==='ArrowLeft'||e.key==='ArrowUp')go(-1);
+});
+render();
+</script>
+</body>
+</html>
